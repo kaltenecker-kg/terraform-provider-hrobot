@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+SECURITY:
+
+- Bump indirect `golang.org/x/net` from v0.63.0 to v0.64.0 (fixes GO-2026-7051, excessive CPU use in IDNA processing
+  reachable through the plugin server), which also bumps indirect `golang.org/x/crypto` from v0.59.0 to v0.60.0
+
 ## 1.4.0 - 2026-11-28
 
 FEATURES:
