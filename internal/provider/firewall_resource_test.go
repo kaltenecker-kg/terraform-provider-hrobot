@@ -152,7 +152,7 @@ func TestReconcileRules_TakesLiveOnRealDrift(t *testing.T) {
 	}
 	live := hrobot.FirewallRules{
 		Output: []hrobot.FirewallRule{
-			ar("block mail", "", hrobot.ActionDiscard, hrobot.ProtocolTCP, "25"),
+			ar("smtp", "", hrobot.ActionAccept, hrobot.ProtocolTCP, "25"),
 			ar("Allow all", "", hrobot.ActionAccept, "", ""),
 		},
 	}
@@ -160,8 +160,69 @@ func TestReconcileRules_TakesLiveOnRealDrift(t *testing.T) {
 	if input != nil {
 		t.Errorf("input = %+v, want nil", input)
 	}
-	if len(output) != 2 || output[0].Name.ValueString() != "block mail" {
+	if len(output) != 2 || output[0].Name.ValueString() != "smtp" {
 		t.Errorf("live rules should win on real drift: %+v", output)
+	}
+}
+
+// The API prepends its internal mail-port block to every posted output
+// ruleset. A configuration without it must not drift.
+func TestReconcileRules_IgnoresInjectedMailBlock(t *testing.T) {
+	prior := firewallModel{
+		OutputRules: []ruleModel{rm("Allow all", "", "accept", "", "")},
+	}
+	live := hrobot.FirewallRules{
+		Output: []hrobot.FirewallRule{
+			ar("Block mail ports", hrobot.IPv4, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Block mail ports", hrobot.IPv6, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Allow all", "", hrobot.ActionAccept, "", ""),
+		},
+	}
+	_, output := reconcileRules(&prior, live)
+	if len(output) != 1 || output[0].Name.ValueString() != "Allow all" {
+		t.Errorf("injected mail block should be ignored, state kept: %+v", output)
+	}
+}
+
+// A configuration that declares the mail-port block comes back with it twice,
+// because the API prepends it again. That must not drift either.
+func TestReconcileRules_IgnoresDuplicatedMailBlock(t *testing.T) {
+	prior := firewallModel{
+		OutputRules: []ruleModel{
+			rm("Block mail ports", "ipv4", "discard", "tcp", "25,465"),
+			rm("Block mail ports", "ipv6", "discard", "tcp", "25,465"),
+			rm("Allow all", "", "accept", "", ""),
+		},
+	}
+	live := hrobot.FirewallRules{
+		Output: []hrobot.FirewallRule{
+			ar("Block mail ports", hrobot.IPv4, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Block mail ports", hrobot.IPv6, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Block mail ports", hrobot.IPv4, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Block mail ports", hrobot.IPv6, hrobot.ActionDiscard, hrobot.ProtocolTCP, "25,465"),
+			ar("Allow all", "", hrobot.ActionAccept, "", ""),
+		},
+	}
+	_, output := reconcileRules(&prior, live)
+	if len(output) != 3 {
+		t.Errorf("duplicated mail block should be ignored, state kept: %+v", output)
+	}
+}
+
+// A removed configured rule is still drift, also when it is a discard rule.
+func TestReconcileRules_RemovedDiscardIsDrift(t *testing.T) {
+	prior := firewallModel{
+		OutputRules: []ruleModel{
+			rm("block x", "ipv4", "discard", "tcp", "1234"),
+			rm("Allow all", "", "accept", "", ""),
+		},
+	}
+	live := hrobot.FirewallRules{
+		Output: []hrobot.FirewallRule{ar("Allow all", "", hrobot.ActionAccept, "", "")},
+	}
+	_, output := reconcileRules(&prior, live)
+	if len(output) != 1 {
+		t.Errorf("a removed rule should show as drift: %+v", output)
 	}
 }
 
