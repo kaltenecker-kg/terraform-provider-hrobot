@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+BUG FIXES:
+
+- **resource/hrobot_firewall**: the mail-port discard rules the Robot API prepends to every posted output ruleset
+  no longer show as drift on each plan, and no longer fail the apply as inconsistent. A configuration can now
+  declare only `Allow all`. Configured rules that go missing are still drift
+
 ## 1.4.0 - 2026-11-28
 
 FEATURES:

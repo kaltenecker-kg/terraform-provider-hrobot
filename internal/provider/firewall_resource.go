@@ -259,7 +259,9 @@ func (r *firewallResource) apply(ctx context.Context, plan *firewallModel, diags
 		diags.AddError("hrobot firewall re-read failed", err.Error())
 		return
 	}
-	if !final.Rules.Equivalent(cfg.Rules) {
+	finalRules := final.Rules
+	finalRules.Output = withoutInjectedDiscards(cfg.Rules.Output, finalRules.Output)
+	if !finalRules.Equivalent(cfg.Rules) {
 		diags.AddWarning(
 			"hrobot firewall rules diverged after apply",
 			"the api reports a ruleset that differs materially from the applied configuration; the next plan will show it as drift",
@@ -281,10 +283,52 @@ func reconcileRules(prior *firewallModel, live hrobot.FirewallRules) (input, out
 		Input:  toAPIRules(prior.InputRules),
 		Output: toAPIRules(prior.OutputRules),
 	}
+	live.Output = withoutInjectedDiscards(priorRules.Output, live.Output)
 	if live.Equivalent(priorRules) {
 		return prior.InputRules, prior.OutputRules
 	}
 	return fromAPIRules(live.Input), fromAPIRules(live.Output)
+}
+
+// withoutInjectedDiscards drops from live the outgoing discard rules that the
+// API added to the rules posted (posted is the state's last applied list).
+//
+// The Robot API prepends its internal rules, such as the block on mail ports
+// 25 and 465, to every posted output ruleset, also when the posted ruleset
+// already holds them, so a configuration that declares them comes back with
+// them twice, and one that omits them comes back with them added: either way
+// every refresh would report drift. Only discard rules are dropped, so an
+// added rule can at most block more than the configuration says, and only
+// when there is a posted list to compare with (an import adopts everything).
+// hrobot.ServerInjectedRules does the per-version, multiplicity-aware
+// matching; the first occurrences of the injected rules are removed, which is
+// where the API puts them.
+func withoutInjectedDiscards(posted, live []hrobot.FirewallRule) []hrobot.FirewallRule {
+	if len(posted) == 0 {
+		return live
+	}
+	injected := hrobot.ServerInjectedRules(
+		hrobot.FirewallRules{Output: posted},
+		hrobot.FirewallRules{Output: live},
+	).Output
+	drop := make(map[hrobot.FirewallRule]int, len(injected))
+	for _, r := range injected {
+		if r.Action == hrobot.ActionDiscard {
+			drop[r]++
+		}
+	}
+	if len(drop) == 0 {
+		return live
+	}
+	out := make([]hrobot.FirewallRule, 0, len(live))
+	for _, r := range live {
+		if drop[r] > 0 {
+			drop[r]--
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func setFirewallModel(m *firewallModel, cfg *hrobot.FirewallConfig) {
